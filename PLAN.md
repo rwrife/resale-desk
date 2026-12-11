@@ -22,7 +22,7 @@ No Flutter, React Native, Expo, Kotlin Multiplatform, .NET MAUI, Unity or other 
 3. **Condition workflow** — items, photos, editable rubric, required-answer preview, VoiceOver and Dynamic Type. Implemented in M3; inventory listing, item editor, rubric evaluation with pass/fail/unknown checks and notes, custom check additions, camera-only sandbox photo capture with JPEG metadata stripping, zero network, VoiceOver labels, and 48pt+ one-thumb controls. Device VoiceOver/Dynamic Type review remains pending. Depends on 2.
 4. **Listing staging** — title/description and asking/minimum price editing; copy and file exports of draft; no marketplace publishing. Depends on 3.
 5. **Parcel + outcomes** — packing checklist, typed carrier/tracking, event-derived sales totals, `ListingWorkspaceLayout` seam and single-screen iPhone QA. Depends on 4.
-6. **Privacy/export/backup** — CSV plus versioned JSON backup, previewed restore, permission prompts, zero-network and redaction verification. Depends on 5.
+6. **Privacy/export/backup** — multi-table CSV plus versioned JSON backup, previewed merge/replace restore with transactional rollback, photo privacy notices, and source/build zero-network, entitlement, Info.plist, and binary-symbol gates. Depends on 5.
 7. **Release** — review `AppStore/description.txt` against the implemented app; generate and inspect real `AppStore/icon.png` using the specified `hermes-image-gen` model from repo + description, wire into Xcode asset catalog; port `.github/workflows/release.yml` from rwrife/cook-console. Depends on 1–6 and the actual art/model availability.
 
 ## Testing strategy

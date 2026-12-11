@@ -37,6 +37,7 @@ PATTERNS=(
   '"(https?|wss?)://'
   '\bWKWebView\b'
   '\bSFSafariViewController\b'
+  '\b(GoogleMobileAds|GAD[A-Z][A-Za-z0-9_]*|FIRAnalytics|FirebaseAnalytics|AppsFlyer|Amplitude|Mixpanel|Adjust|SKAdNetwork)\b'
 )
 
 matches=""
@@ -44,7 +45,7 @@ for root in "${ROOTS[@]}"; do
   [ -d "$root" ] || continue
   for pat in "${PATTERNS[@]}"; do
     hits=$(grep -RE --exclude-dir=.build --include='*.swift' --include='*.h' --include='*.m' --include='*.c' \
-      "$pat" "$root" 2>/dev/null | grep -vFx 'Packages/ResaleDeskStore/Package.swift:        .package(url: "https://github.com/groue/GRDB.swift.git", exact: "7.11.1"),' || true)
+      "$pat" "$root" 2>/dev/null | tr -d '\r' | grep -vFx 'Packages/ResaleDeskStore/Package.swift:        .package(url: "https://github.com/groue/GRDB.swift.git", exact: "7.11.1"),' || true)
     [ -n "$hits" ] && matches+="${hits}"$'\n'
   done
 done
@@ -68,7 +69,7 @@ if [ -n "$matches" ]; then
 fi
 
 # Audited GRDB 7.11.1 is a build-time fetch only; reject any other remote pin.
-remote=$(grep -RE --exclude-dir=.build --include='Package.swift' '\.package[[:space:]]*\([[:space:]]*url[[:space:]]*:' Packages || true)
+remote=$(grep -RE --exclude-dir=.build --include='Package.swift' '\.package[[:space:]]*\([[:space:]]*url[[:space:]]*:' Packages | tr -d '\r' || true)
 if [ -n "$remote" ] && [ "$remote" != 'Packages/ResaleDeskStore/Package.swift:        .package(url: "https://github.com/groue/GRDB.swift.git", exact: "7.11.1"),' ]; then
   echo "ZERO-NETWORK GATE FAILED: unaudited remote Swift dependency: $remote"
   exit 1

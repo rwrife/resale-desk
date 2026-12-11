@@ -203,6 +203,7 @@ jobs:
           [ -f "$APP/PrivacyInfo.xcprivacy" ] \
             || { echo "::error::PrivacyInfo.xcprivacy not embedded in app bundle"; exit 1; }
           echo "Privacy manifest embedded: PASS"
+          bash scripts/check_built_privacy.sh "$APP"
 
       - name: Run iPhone UI journey (parcel packing + outcome ledger)
         timeout-minutes: 45

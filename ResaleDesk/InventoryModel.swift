@@ -64,6 +64,15 @@ final class InventoryModel {
         try store().saveListing(draft, askingCents: askingCents, minimumCents: minimumCents,
             recordedAt: Int64(Date().timeIntervalSince1970 * 1000))
     }
+    func backupData() throws -> Data { try store().backupData() }
+    func csvExport() throws -> String { try store().csvExport() }
+    func restorePreview(_ data: Data, mode: RestoreMode) throws -> RestorePreview {
+        try store().restorePreview(data, mode: mode)
+    }
+    func restore(_ data: Data, mode: RestoreMode) throws {
+        try store().restore(data, mode: mode)
+        try reload()
+    }
 
     // Import is explicitly user initiated. Bytes stay under Application Support.
     func attach(_ data: Data, to item: Item) throws {

@@ -7,6 +7,7 @@ struct ItemDetailView: View {
     let itemID: String
     @State private var editing = false
     @State private var capturing = false
+    @State private var confirmingCapture = false
     @State private var listing = false
     @State private var error: String?
     @State private var removing: String?
@@ -29,7 +30,7 @@ struct ItemDetailView: View {
                 Section("Local condition photos") {
                     Button("Capture defect photo", systemImage: "camera") {
                         if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                            capturing = true
+                            confirmingCapture = true
                         } else {
                             error = "Camera unavailable on this device. Item and condition capture still work."
                         }
@@ -55,6 +56,12 @@ struct ItemDetailView: View {
             .navigationTitle("Item workspace")
             .sheet(isPresented: $editing) { ItemEditor(model: model, item: item) }
             .sheet(isPresented: $listing) { ListingEditor(model: model, item: item) }
+            .confirmationDialog("Private defect photo", isPresented: $confirmingCapture, titleVisibility: .visible) {
+                Button("Continue to camera") { capturing = true }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Defect photos may reveal faces or addresses. Photo files stay on this iPhone and are not included in CSV or JSON exports.")
+            }
             .fullScreenCover(isPresented: $capturing) {
                 CameraCapture { image in
                     capturing = false

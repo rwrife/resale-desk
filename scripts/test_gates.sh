@@ -5,7 +5,9 @@ cd "$(dirname "$0")/.."
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 mkdir -p "$scratch/scripts" "$scratch/ResaleDesk" "$scratch/Packages/Probe" "$scratch/ResaleDesk.xcodeproj"
-cp scripts/check_zero_network.sh scripts/check_native_only.sh "$scratch/scripts/"
+for script in check_zero_network.sh check_native_only.sh; do
+  tr -d '\r' < "scripts/$script" > "$scratch/scripts/$script"
+done
 for gate in check_zero_network check_native_only; do
   bash "$scratch/scripts/$gate.sh"
 done
