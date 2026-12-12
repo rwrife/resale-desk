@@ -30,7 +30,7 @@ print("Built Info.plist privacy check: PASS")
 PY
 
 symbols=$(nm -u "$binary")
-if printf '%s\n' "$symbols" | grep -Ei 'NSURLSession|CFNetwork|NWConnection|NWListener|NWBrowser|NetService|(^|[^[:alnum:]])(socket|connect|sendto|recvfrom)([^[:alnum:]]|$)|GAD[A-Z]|GoogleMobileAds|FIRAnalytics|FirebaseAnalytics|AppsFlyer|Amplitude|Mixpanel|Adjust|SKAdNetwork'; then
+if printf '%s\n' "$symbols" | grep -E 'NSURLSession|CFNetwork|NWConnection|NWListener|NWBrowser|NetService|(^|[^[:alnum:]])(socket|connect|sendto|recvfrom)([^[:alnum:]]|$)|GAD[A-Z]|GoogleMobileAds|FIRAnalytics|FirebaseAnalytics|AppsFlyer|Amplitude|Mixpanel|Adjust|SKAdNetwork'; then
   echo "Privacy gate failed: prohibited network, analytics, or advertising symbol found" >&2
   exit 1
 fi
