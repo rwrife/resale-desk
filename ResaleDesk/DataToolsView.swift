@@ -41,7 +41,11 @@ struct DataToolsView: View {
             Section("Restore") {
                 Text("Choose a backup file to inspect its entity counts and changes before applying it.")
                     .font(.footnote)
-                Button("Choose JSON backup") { importing = true }
+                Button("Choose JSON backup") {
+                    restoreData = nil
+                    restorePreview = nil
+                    importing = true
+                }
                     .accessibilityIdentifier("data-tools.import")
                 if restoreData != nil {
                     Button("Preview merge") { preview(mode: .merge) }
@@ -77,7 +81,7 @@ struct DataToolsView: View {
             Button("Continue") { prepareExport() }
             Button("Cancel", role: .cancel) { exportRequest = nil }
         } message: {
-            Text("Exports include private item, price, listing, parcel, and outcome details. Photo files are not included. Anyone you share an export with can read its contents.")
+            Text("Exports can contain private item, listing, parcel, and outcome details. The JSON backup also includes prices and photo references. Photo image files are not included. Anyone you share an export with can read its contents.")
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json], allowsMultipleSelection: false) { result in
             loadBackup(result)
@@ -100,6 +104,7 @@ struct DataToolsView: View {
     private func prepareExport() {
         guard let request = exportRequest else { return }
         exportRequest = nil
+        exportURL = nil
         do {
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ResaleDeskExports", isDirectory: true)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -161,7 +166,7 @@ struct DataToolsView: View {
             notice = "Backup restored successfully."
             error = nil
         } catch {
-            self.error = "Restore failed; local records were left unchanged: \(error.localizedDescription)"
+            self.error = "Restore or inventory refresh failed: \(error.localizedDescription). Check the local records before retrying."
         }
     }
 }

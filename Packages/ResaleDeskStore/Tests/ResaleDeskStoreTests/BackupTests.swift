@@ -47,8 +47,12 @@ import ResaleDeskKit
     @Test func mergePreservesExistingRowsAndRejectsConflictingLedgerEvents() throws {
         let current = try DeskDatabase()
         try current.save(Item(id: "existing", title: "Keep me"))
+        try current.save(Item(id: "item-1", title: "Older title"))
         let source = try populatedStore()
         let backup = try source.backupData()
+        let preview = try current.restorePreview(backup, mode: .merge)
+        #expect(preview.diffs.first(where: { $0.entity == "Items" })?.added == 0)
+        #expect(preview.diffs.first(where: { $0.entity == "Items" })?.updated == 1)
 
         try current.restore(backup, mode: .merge)
         #expect(try current.items().map(\.id).sorted() == ["existing", "item-1"])
