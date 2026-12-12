@@ -67,7 +67,7 @@ import ResaleDeskKit
         }
         #expect(throws: StoreError.self) { try current.restore(conflict.backupData(), mode: .merge) }
         #expect(try current.items().map(\.id).sorted() == ["existing", "item-1"])
-        #expect(try current.outcomes().first?.netCents == 450)
+        #expect(try current.outcomes().first(where: { $0.id == "outcome-1" })?.netCents == 450)
     }
 
     @Test func failedReplaceRollsBackAndUnsupportedVersionsAreRejected() throws {
