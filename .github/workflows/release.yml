@@ -23,16 +23,15 @@ jobs:
     name: Archive and upload to TestFlight
     runs-on: macos-26
     timeout-minutes: 45
-    env:
-      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-      ASC_TEAM_ID: ${{ secrets.ASC_TEAM_ID }}
-
     steps:
       - uses: actions/checkout@v4
 
       - name: Verify release secrets are configured
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_TEAM_ID: ${{ secrets.ASC_TEAM_ID }}
         run: |
           set -euo pipefail
           missing=0
@@ -62,7 +61,7 @@ jobs:
             exit 1
           }
           tag="v$version"
-          if [ "${{ github.event_name }}" = "push" ] && [ "$GITHUB_REF_NAME" != "$tag" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF_NAME" != "$tag" ]; then
             echo "::error::tag '$GITHUB_REF_NAME' does not match expected '$tag'"
             exit 1
           fi
@@ -135,6 +134,8 @@ jobs:
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm"
 
       - name: Install App Store Connect API key
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: |
           set -euo pipefail
           umask 077
@@ -143,6 +144,10 @@ jobs:
           echo "API key installed with mode $(stat -f '%Lp' "$RUNNER_TEMP/asc-api-key.p8")."
 
       - name: Archive signed iPhone app
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_TEAM_ID: ${{ secrets.ASC_TEAM_ID }}
         run: |
           set -euo pipefail
           xcodebuild build archive \
@@ -163,6 +168,10 @@ jobs:
             CODE_SIGN_STYLE=Automatic
 
       - name: Upload signed IPA to TestFlight through App Store Connect
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_TEAM_ID: ${{ secrets.ASC_TEAM_ID }}
         run: |
           set -euo pipefail
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<'PLIST'
@@ -190,8 +199,13 @@ jobs:
             -authenticationKeyPath "$RUNNER_TEMP/asc-api-key.p8" \
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+          ipa="$(find "$RUNNER_TEMP/ipa" -maxdepth 1 -name '*.ipa' -print -quit)"
+          [ -n "$ipa" ] || { echo "::error::signed IPA was not exported"; exit 1; }
 
       - name: Wait for App Store Connect processing
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         run: |
           set -euo pipefail
           api=https://api.appstoreconnect.apple.com
@@ -218,6 +232,10 @@ jobs:
             if [ -n "$build_id" ] && { [ "$state" = "VALID" ] || [ "$state" = "COMPLETE" ]; }; then
               break
             fi
+            if [ "$state" = "INVALID" ]; then
+              echo "::error::App Store Connect rejected build $build_id"
+              exit 1
+            fi
             sleep 20
           done
           [ -n "$build_id" ] || { echo "::error::uploaded build did not appear in App Store Connect"; exit 1; }
@@ -239,11 +257,12 @@ jobs:
         with:
           name: resaledesk-archive-${{ github.run_id }}
           path: |
+            ${{ runner.temp }}/ResaleDesk.xcarchive/Info.plist
             ${{ runner.temp }}/ipa/*.ipa
             ${{ runner.temp }}/ipa/*.plist
             ${{ runner.temp }}/ipa/*.dSYM.zip
             ${{ runner.temp }}/ipa/release-evidence.txt
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 30
 
       - name: Create GitHub release
