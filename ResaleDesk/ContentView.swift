@@ -35,6 +35,9 @@ struct ContentView: View {
                     NavigationLink("Outcome ledger", destination: { OutcomeListView(model: model) })
                         .frame(minHeight: 48)
                         .accessibilityIdentifier("outcomes.open")
+                    NavigationLink("Data & privacy", destination: { DataToolsView(model: model) })
+                        .frame(minHeight: 48)
+                        .accessibilityIdentifier("data-tools.open")
                 }
                 Section {
                     Text("Offline preparation only. Condition grades summarize your checks; they are not authenticity certification.")

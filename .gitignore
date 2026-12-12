@@ -1,4 +1,5 @@
 # Xcode
+.worktrees/
 DerivedData/
 build/
 *.xcarchive

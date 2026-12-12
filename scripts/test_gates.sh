@@ -5,7 +5,9 @@ cd "$(dirname "$0")/.."
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 mkdir -p "$scratch/scripts" "$scratch/ResaleDesk" "$scratch/Packages/Probe" "$scratch/ResaleDesk.xcodeproj"
-cp scripts/check_zero_network.sh scripts/check_native_only.sh "$scratch/scripts/"
+for script in check_zero_network.sh check_native_only.sh check_built_privacy.sh; do
+  tr -d '\r' < "scripts/$script" > "$scratch/scripts/$script"
+done
 for gate in check_zero_network check_native_only; do
   bash "$scratch/scripts/$gate.sh"
 done
@@ -40,4 +42,21 @@ reject check_native_only build.gradle "plugins { id 'org.jetbrains.kotlin.multip
 reject check_native_only build.gradle.kts 'plugins { kotlin("multiplatform") }'
 reject check_native_only Probe.csproj '<UseMaui>true</UseMaui>'
 reject check_native_only ProjectVersion.txt 'm_EditorVersion: 6'
-echo "Gate regression checks: PASS (18 negative fixtures, 1 audited dependency pin)"
+mkdir -p "$scratch/bin" "$scratch/ResaleDesk.app"
+touch "$scratch/ResaleDesk.app/ResaleDesk"
+touch "$scratch/ResaleDesk.app/Info.plist"
+printf '#!/usr/bin/env bash\ncat "$SYMBOL_FIXTURE"\n' > "$scratch/bin/nm"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$scratch/bin/python3"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$scratch/bin/codesign"
+chmod +x "$scratch/bin/nm" "$scratch/bin/python3" "$scratch/bin/codesign"
+export PATH="$scratch/bin:$PATH" SYMBOL_FIXTURE="$scratch/symbols"
+printf '%s\n' '_$ss22_stringCompareInternal____9expectingSbs11_StringGutsV_SnySiGAdEs01_E16ComparisonResultOtF' > "$SYMBOL_FIXTURE"
+bash "$scratch/scripts/check_built_privacy.sh" "$scratch/ResaleDesk.app"
+for symbol in '_socket' '_OBJC_CLASS_$_NSURLSession' '_OBJC_CLASS_$_GADBannerView'; do
+  printf '%s\n' "$symbol" > "$SYMBOL_FIXTURE"
+  if bash "$scratch/scripts/check_built_privacy.sh" "$scratch/ResaleDesk.app" > "$scratch/output" 2>&1; then
+    echo "FAIL: built privacy gate accepted $symbol"
+    exit 1
+  fi
+done
+echo "Gate regression checks: PASS (21 negative fixtures, 2 positive fixtures)"

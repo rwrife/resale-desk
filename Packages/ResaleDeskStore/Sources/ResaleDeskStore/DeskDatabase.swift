@@ -2,7 +2,26 @@ import Foundation
 import GRDB
 import ResaleDeskKit
 
-public enum StoreError: Error { case missingRubric, referencedRubric, terminalItem, corruptPayload, packedParcel, unknownParcel, unknownItem, assignedParcel }
+public enum StoreError: Error, LocalizedError {
+    case missingRubric, referencedRubric, terminalItem, corruptPayload, packedParcel, unknownParcel, unknownItem, assignedParcel
+    case invalidBackup, unsupportedBackupVersion, backupConflict
+
+    public var errorDescription: String? {
+        switch self {
+        case .missingRubric: return "The condition rubric is missing."
+        case .referencedRubric: return "A rubric used by existing condition records cannot be changed."
+        case .terminalItem: return "This item already has a final outcome."
+        case .corruptPayload: return "A saved record is inconsistent."
+        case .packedParcel: return "A parcel with packing history cannot change its items."
+        case .unknownParcel: return "The parcel does not exist."
+        case .unknownItem: return "The item does not exist."
+        case .assignedParcel: return "An item is already assigned to another parcel."
+        case .invalidBackup: return "The backup is invalid or internally inconsistent."
+        case .unsupportedBackupVersion: return "This backup format version is not supported."
+        case .backupConflict: return "The backup conflicts with append-only history already on this device."
+        }
+    }
+}
 
 /// Synchronous local store. GRDB serializes writes; every multi-row operation is atomic.
 public final class DeskDatabase {
@@ -252,4 +271,306 @@ public final class DeskDatabase {
         }
     }
     public func packingEvents() throws -> [PackingEvent] { try queue.read { try Self.packing($0) } }
+
+    public func backupData() throws -> Data {
+        let backup = try queue.read { try Self.backup($0) }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try encoder.encode(backup)
+    }
+
+    public func restorePreview(_ data: Data, mode: RestoreMode) throws -> RestorePreview {
+        let incoming = try Self.decodeBackup(data)
+        return try queue.read { db in
+            let current = try Self.backup(db)
+            let target = try Self.combined(current, incoming, mode: mode)
+            return Self.preview(current: current, incoming: incoming, target: target, mode: mode)
+        }
+    }
+
+    public func restore(_ data: Data, mode: RestoreMode) throws {
+        let incoming = try Self.decodeBackup(data)
+        try queue.write { db in
+            let current = try Self.backup(db)
+            let target = try Self.combined(current, incoming, mode: mode)
+            try Self.write(target, to: db, replacing: mode == .replace)
+        }
+    }
+
+    public func csvExport() throws -> String {
+        let backup = try queue.read { try Self.backup($0) }
+        let header = [
+            "record_type", "id", "item_id", "title", "category", "photo_count",
+            "description", "parcel_id", "item_ids", "carrier", "tracking",
+            "kind", "net_cents", "season", "recorded_at"
+        ]
+        var rows = [header]
+        rows += backup.items.map {
+            ["item", $0.id, "", $0.title, $0.category ?? "", String($0.photoPaths.count),
+             "", "", "", "", "", "", "", "", ""]
+        }
+        rows += backup.drafts.map {
+            ["listing_draft", $0.id, $0.itemID, $0.title, "", "",
+             $0.description, "", "", "", "", "", "", "", ""]
+        }
+        rows += backup.parcels.map {
+            ["parcel", $0.id, "", "", "", "", "",
+             $0.id, $0.itemIDs.joined(separator: ";"), $0.carrier, $0.tracking,
+             "", "", "", ""]
+        }
+        rows += backup.outcomes.map {
+            ["outcome", $0.id, $0.itemID, "", "", "", "", "", "", "", "",
+             $0.kind.rawValue, $0.netCents.map { String($0) } ?? "", $0.season, ""]
+        }
+        return rows.map { $0.map(Self.csvField).joined(separator: ",") }.joined(separator: "\r\n") + "\r\n"
+    }
+
+    private static func backup(_ db: Database) throws -> DeskBackup {
+        let conditions = try Row.fetchAll(db, sql: "SELECT * FROM condition ORDER BY itemID").map { row in
+            let condition = BackupCondition(
+                itemID: row["itemID"],
+                rubricID: row["rubricID"],
+                answers: try decode([ConditionAnswer].self, row)
+            )
+            try check(condition.itemID, row, column: "itemID")
+            try check(condition.rubricID, row, column: "rubricID")
+            return condition
+        }
+        let result = DeskBackup(
+            items: try items(db),
+            rubrics: try rubrics(db),
+            conditions: conditions,
+            drafts: try drafts(db),
+            parcels: try parcels(db),
+            packingEvents: try packing(db),
+            prices: try prices(db),
+            outcomes: try outcomes(db)
+        )
+        try validate(result)
+        return result
+    }
+
+    private static func items(_ db: Database) throws -> [Item] {
+        try Row.fetchAll(db, sql: "SELECT * FROM item ORDER BY id").map { row in
+            let value = try decode(Item.self, row); try value.validate(); try check(value.id, row); return value
+        }
+    }
+
+    private static func rubrics(_ db: Database) throws -> [RubricTemplate] {
+        try Row.fetchAll(db, sql: "SELECT * FROM rubric ORDER BY id").map { row in
+            let value = try decode(RubricTemplate.self, row); try value.validate(); try check(value.id, row); return value
+        }
+    }
+
+    private static func drafts(_ db: Database) throws -> [ListingDraft] {
+        try Row.fetchAll(db, sql: "SELECT * FROM draft ORDER BY id").map { row in
+            let value = try decode(ListingDraft.self, row); try value.validate(); try check(value.id, row)
+            try check(value.itemID, row, column: "itemID"); return value
+        }
+    }
+
+    private static func parcels(_ db: Database) throws -> [Parcel] {
+        try Row.fetchAll(db, sql: "SELECT * FROM parcel ORDER BY id").map { row in
+            let value = try decode(Parcel.self, row); try value.validate(); try check(value.id, row)
+            let ids = try String.fetchAll(db, sql: "SELECT itemID FROM parcel_item WHERE parcelID = ? ORDER BY itemID", arguments: [value.id])
+            guard ids == value.itemIDs.sorted() else { throw StoreError.corruptPayload }
+            return value
+        }
+    }
+
+    private static func decodeBackup(_ data: Data) throws -> DeskBackup {
+        let value: DeskBackup
+        do {
+            value = try JSONDecoder().decode(DeskBackup.self, from: data)
+        } catch {
+            throw StoreError.invalidBackup
+        }
+        guard value.formatVersion == 1 else { throw StoreError.unsupportedBackupVersion }
+        try validate(value)
+        return value
+    }
+
+    private static func validate(_ backup: DeskBackup) throws {
+        guard backup.formatVersion == 1 else { throw StoreError.unsupportedBackupVersion }
+        func unique<T>(_ values: [T], key: (T) -> String) -> Bool {
+            Set(values.map(key)).count == values.count
+        }
+        guard unique(backup.items, key: \.id), unique(backup.rubrics, key: \.id),
+              unique(backup.conditions, key: \.itemID), unique(backup.drafts, key: \.id),
+              unique(backup.drafts, key: \.itemID), unique(backup.parcels, key: \.id),
+              unique(backup.packingEvents, key: \.id), unique(backup.prices, key: \.id),
+              unique(backup.outcomes, key: \.id), unique(backup.outcomes, key: \.itemID) else {
+            throw StoreError.invalidBackup
+        }
+        do {
+            try backup.items.forEach { try $0.validate() }
+            try backup.rubrics.forEach { try $0.validate() }
+            try backup.drafts.forEach { try $0.validate() }
+            try backup.parcels.forEach { try $0.validate() }
+            try backup.packingEvents.forEach { try $0.validate() }
+            try backup.prices.forEach { try $0.validate() }
+            try backup.outcomes.forEach { try $0.validate() }
+            let itemIDs = Set(backup.items.map(\.id))
+            let rubrics = Dictionary(uniqueKeysWithValues: backup.rubrics.map { ($0.id, $0) })
+            guard backup.drafts.allSatisfy({ itemIDs.contains($0.itemID) }),
+                  backup.parcels.allSatisfy({ $0.itemIDs.allSatisfy(itemIDs.contains) }),
+                  backup.packingEvents.allSatisfy({ event in backup.parcels.contains { $0.id == event.parcelID } }),
+                  backup.prices.allSatisfy({ itemIDs.contains($0.itemID) }),
+                  backup.outcomes.allSatisfy({ itemIDs.contains($0.itemID) }) else {
+                throw StoreError.invalidBackup
+            }
+            var assignedItems = Set<String>()
+            for parcel in backup.parcels {
+                guard parcel.itemIDs.allSatisfy({ assignedItems.insert($0).inserted }) else { throw StoreError.invalidBackup }
+            }
+            for condition in backup.conditions {
+                guard itemIDs.contains(condition.itemID), let rubric = rubrics[condition.rubricID] else {
+                    throw StoreError.invalidBackup
+                }
+                _ = try rubric.grade(condition.answers)
+            }
+            for itemEvents in Dictionary(grouping: backup.prices, by: \.itemID).values {
+                _ = try PriceEvent.validateHistory(itemEvents.sorted { $0.recordedAt < $1.recordedAt })
+            }
+            for parcelEvents in Dictionary(grouping: backup.packingEvents, by: \.parcelID).values {
+                let sorted = parcelEvents.sorted { $0.recordedAt < $1.recordedAt }
+                for pair in zip(sorted, sorted.dropFirst()) where pair.1.recordedAt < pair.0.recordedAt {
+                    throw StoreError.invalidBackup
+                }
+            }
+            _ = try OutcomeEvent.total(backup.outcomes, season: "backup-validation")
+        } catch let error as StoreError {
+            throw error
+        } catch {
+            throw StoreError.invalidBackup
+        }
+    }
+
+    private static func combined(_ current: DeskBackup, _ incoming: DeskBackup, mode: RestoreMode) throws -> DeskBackup {
+        try validate(incoming)
+        guard mode == .merge else { return incoming }
+        let result = DeskBackup(
+            items: merged(current.items, incoming.items, key: \.id),
+            rubrics: merged(current.rubrics, incoming.rubrics, key: \.id),
+            conditions: merged(current.conditions, incoming.conditions, key: \.itemID),
+            drafts: merged(current.drafts, incoming.drafts, key: \.itemID),
+            parcels: merged(current.parcels, incoming.parcels, key: \.id),
+            packingEvents: try mergedLedger(current.packingEvents, incoming.packingEvents, key: \.id),
+            prices: try mergedLedger(current.prices, incoming.prices, key: \.id),
+            outcomes: try mergedLedger(current.outcomes, incoming.outcomes, key: \.id)
+        )
+        try validate(result)
+        return result
+    }
+
+    private static func merged<T>(_ current: [T], _ incoming: [T], key: (T) -> String) -> [T] {
+        var values = Dictionary(uniqueKeysWithValues: current.map { (key($0), $0) })
+        for value in incoming { values[key(value)] = value }
+        return values.values.sorted { key($0) < key($1) }
+    }
+
+    private static func mergedLedger<T: Encodable & Equatable>(
+        _ current: [T], _ incoming: [T], key: (T) -> String
+    ) throws -> [T] {
+        var values = Dictionary(uniqueKeysWithValues: current.map { (key($0), $0) })
+        var result = current
+        for value in incoming {
+            if let existing = values[key(value)], existing != value { throw StoreError.backupConflict }
+            if values[key(value)] == nil {
+                values[key(value)] = value
+                result.append(value)
+            }
+        }
+        return result
+    }
+
+    private static func preview(current: DeskBackup, incoming: DeskBackup, target: DeskBackup, mode: RestoreMode) -> RestorePreview {
+        func diff<T: Equatable>(_ name: String, _ old: [T], _ new: [T], key: (T) -> String) -> RestoreEntityDiff {
+            let oldValues = Dictionary(uniqueKeysWithValues: old.map { (key($0), $0) })
+            let newValues = Dictionary(uniqueKeysWithValues: new.map { (key($0), $0) })
+            let added = newValues.keys.filter { oldValues[$0] == nil }.count
+            let updated = newValues.keys.filter { oldValues[$0] != nil && oldValues[$0] != newValues[$0] }.count
+            let removed = oldValues.keys.filter { newValues[$0] == nil }.count
+            return RestoreEntityDiff(entity: name, added: added, updated: updated, removed: removed)
+        }
+        let diffs = [
+            diff("Items", current.items, target.items, key: \.id),
+            diff("Rubrics", current.rubrics, target.rubrics, key: \.id),
+            diff("Condition records", current.conditions, target.conditions, key: \.itemID),
+            diff("Listing drafts", current.drafts, target.drafts, key: \.itemID),
+            diff("Parcels", current.parcels, target.parcels, key: \.id),
+            diff("Packing events", current.packingEvents, target.packingEvents, key: \.id),
+            diff("Price events", current.prices, target.prices, key: \.id),
+            diff("Outcome events", current.outcomes, target.outcomes, key: \.id)
+        ]
+        return RestorePreview(mode: mode, currentCounts: BackupEntityCounts(current), backupCounts: BackupEntityCounts(incoming), diffs: diffs)
+    }
+
+    private static func write(_ backup: DeskBackup, to db: Database, replacing: Bool) throws {
+        for table in ["price", "outcome", "packing"] {
+            for operation in ["update", "delete"] {
+                try db.execute(sql: "DROP TRIGGER IF EXISTS \(table)_no_\(operation)")
+            }
+        }
+        if replacing {
+            for table in ["packing", "outcome", "price", "parcel_item", "draft", "condition", "parcel", "rubric", "item"] {
+                try db.execute(sql: "DELETE FROM \(table)")
+            }
+        }
+        for item in backup.items {
+            try db.execute(sql: "INSERT INTO item VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload",
+                arguments: [item.id, try encode(item)])
+        }
+        for rubric in backup.rubrics {
+            try db.execute(sql: "INSERT INTO rubric VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload",
+                arguments: [rubric.id, try encode(rubric)])
+        }
+        for condition in backup.conditions {
+            try db.execute(sql: """
+                INSERT INTO condition VALUES (?, ?, ?)
+                ON CONFLICT(itemID) DO UPDATE SET rubricID = excluded.rubricID, payload = excluded.payload
+                """, arguments: [condition.itemID, condition.rubricID, try encode(condition.answers)])
+        }
+        for draft in backup.drafts {
+            try db.execute(sql: "DELETE FROM draft WHERE itemID = ? AND id != ?", arguments: [draft.itemID, draft.id])
+            try db.execute(sql: """
+                INSERT INTO draft VALUES (?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET itemID = excluded.itemID, payload = excluded.payload
+                """, arguments: [draft.id, draft.itemID, try encode(draft)])
+        }
+        for parcel in backup.parcels {
+            try db.execute(sql: "INSERT INTO parcel VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload",
+                arguments: [parcel.id, try encode(parcel)])
+        }
+        try db.execute(sql: "DELETE FROM parcel_item")
+        for parcel in backup.parcels {
+            for itemID in parcel.itemIDs {
+                try db.execute(sql: "INSERT INTO parcel_item VALUES (?, ?)", arguments: [parcel.id, itemID])
+            }
+        }
+        for event in backup.packingEvents {
+            try db.execute(sql: "INSERT INTO packing VALUES (?, ?, ?, ?) ON CONFLICT(id) DO NOTHING",
+                arguments: [event.id, event.parcelID, event.recordedAt, try encode(event)])
+        }
+        for event in backup.prices {
+            try db.execute(sql: "INSERT INTO price VALUES (?, ?, ?, ?) ON CONFLICT(id) DO NOTHING",
+                arguments: [event.id, event.itemID, event.recordedAt, try encode(event)])
+        }
+        for event in backup.outcomes {
+            try db.execute(sql: "INSERT INTO outcome VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING",
+                arguments: [event.id, event.itemID, try encode(event)])
+        }
+        for table in ["price", "outcome", "packing"] {
+            for operation in ["UPDATE", "DELETE"] {
+                try db.execute(sql: """
+                    CREATE TRIGGER \(table)_no_\(operation.lowercased()) BEFORE \(operation) ON \(table)
+                    BEGIN SELECT RAISE(ABORT, 'append-only ledger'); END
+                    """)
+            }
+        }
+    }
+
+    private static func csvField(_ value: String) -> String {
+        "\"\(value.replacingOccurrences(of: "\"", with: "\"\""))\""
+    }
 }
