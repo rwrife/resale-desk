@@ -45,7 +45,7 @@ jobs:
 
       - name: Resolve and validate release version
         env:
-          RELEASE_VERSION_INPUT: ${{ inputs.version }}
+          RELEASE_VERSION_INPUT: ${{ github.event.inputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
