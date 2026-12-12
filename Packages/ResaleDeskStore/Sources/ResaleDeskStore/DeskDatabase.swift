@@ -473,11 +473,15 @@ public final class DeskDatabase {
         _ current: [T], _ incoming: [T], key: (T) -> String
     ) throws -> [T] {
         var values = Dictionary(uniqueKeysWithValues: current.map { (key($0), $0) })
+        var result = current
         for value in incoming {
             if let existing = values[key(value)], existing != value { throw StoreError.backupConflict }
-            values[key(value)] = value
+            if values[key(value)] == nil {
+                values[key(value)] = value
+                result.append(value)
+            }
         }
-        return values.values.sorted { key($0) < key($1) }
+        return result
     }
 
     private static func preview(current: DeskBackup, incoming: DeskBackup, target: DeskBackup, mode: RestoreMode) -> RestorePreview {

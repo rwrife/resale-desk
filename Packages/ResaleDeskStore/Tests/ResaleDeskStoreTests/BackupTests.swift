@@ -48,6 +48,7 @@ import ResaleDeskKit
         let current = try DeskDatabase()
         try current.save(Item(id: "existing", title: "Keep me"))
         try current.save(Item(id: "item-1", title: "Older title"))
+        try current.record(OutcomeEvent(id: "zz-local", itemID: "existing", kind: .donated, netCents: nil, season: "2026"))
         let source = try populatedStore()
         let backup = try source.backupData()
         let preview = try current.restorePreview(backup, mode: .merge)
@@ -56,7 +57,7 @@ import ResaleDeskKit
 
         try current.restore(backup, mode: .merge)
         #expect(try current.items().map(\.id).sorted() == ["existing", "item-1"])
-        #expect(try current.outcomes().count == 1)
+        #expect(try current.outcomes().map(\.id) == ["zz-local", "outcome-1"])
 
         let conflict = try populatedStore()
         try conflict.queue.write {
