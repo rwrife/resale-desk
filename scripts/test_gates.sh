@@ -44,15 +44,11 @@ reject check_native_only Probe.csproj '<UseMaui>true</UseMaui>'
 reject check_native_only ProjectVersion.txt 'm_EditorVersion: 6'
 mkdir -p "$scratch/bin" "$scratch/ResaleDesk.app"
 touch "$scratch/ResaleDesk.app/ResaleDesk"
-python3 - "$scratch/ResaleDesk.app/Info.plist" <<'PY'
-import plistlib
-import sys
-with open(sys.argv[1], "wb") as stream:
-    plistlib.dump({}, stream)
-PY
+touch "$scratch/ResaleDesk.app/Info.plist"
 printf '#!/usr/bin/env bash\ncat "$SYMBOL_FIXTURE"\n' > "$scratch/bin/nm"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$scratch/bin/python3"
 printf '#!/usr/bin/env bash\nexit 1\n' > "$scratch/bin/codesign"
-chmod +x "$scratch/bin/nm" "$scratch/bin/codesign"
+chmod +x "$scratch/bin/nm" "$scratch/bin/python3" "$scratch/bin/codesign"
 export PATH="$scratch/bin:$PATH" SYMBOL_FIXTURE="$scratch/symbols"
 printf '%s\n' '_$ss22_stringCompareInternal____9expectingSbs11_StringGutsV_SnySiGAdEs01_E16ComparisonResultOtF' > "$SYMBOL_FIXTURE"
 bash "$scratch/scripts/check_built_privacy.sh" "$scratch/ResaleDesk.app"
